@@ -77,7 +77,8 @@ def make_voice(pieces, tmp):
             for part in PARTS.findall(sec):
                 part = part.strip()
                 if not part or nk(part) in clips: continue
-                audio, sr = k.create(part, voice='bm_george', speed=0.9, lang='en-gb')
+                say = re.sub(r'_+', ' ', part).strip()   # a blank for a name is just skipped
+                audio, sr = k.create(say or part, voice='bm_george', speed=0.9, lang='en-gb')
                 idx = np.where(np.abs(audio) > 0.01)[0]
                 if len(idx): audio = audio[max(0, idx[0] - int(0.03 * sr)): idx[-1] + int(0.08 * sr)]
                 wav = os.path.join(tmp, f'{len(clips)}.wav'); mp3 = wav[:-4] + '.mp3'
