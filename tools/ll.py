@@ -14,6 +14,7 @@ Needs: pip install cryptography kokoro-onnx soundfile numpy ; ffmpeg on PATH.
 import sys, os, re, json, base64, subprocess, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 INDEX = os.path.join(ROOT, 'index.html')
 VOICE = os.path.join(ROOT, 'voice.bin')
 NOTES = os.path.join(ROOT, 'docs', 'notes.enc')
@@ -54,13 +55,14 @@ def export(pw, out, pw2=None):
 PARTS = re.compile(r'[^,;:.!?\n]+[,;:.!?]*')   # must match partsOf() in index.html
 def nk(t): return re.sub(r'\s+', ' ', t.strip().lower())
 
-def section_texts(text):
+def section_texts(text, lines=False):
     out = []
     for b in re.split(r'\n\s*\n', text.strip()):
         b = b.strip()
         if not b: continue
         m = re.match(r'^##\s*(.+)\n([\s\S]*)$', b)
-        out.append(re.sub(r'\s+', ' ', (m.group(2) if m else b)).strip())
+        t = m.group(2) if m else b
+        out.append(re.sub(r'\s*\n\s*', '\n', re.sub(r'[ \t]+', ' ', t)).strip() if lines else re.sub(r'\s+', ' ', t).strip())
     return out
 
 # Things the app says itself in "Recite after me" (must match the page's raAsk/raSay text).
@@ -81,7 +83,7 @@ def spoken(pc):
             m = rx.match(line.strip())
             if m: out.append((m.group(3).strip(), VOICES[order.index(m.group(1)) % len(VOICES)]))
         return out
-    return [(t, 'bm_george') for t in section_texts(pc.get('text', ''))]
+    return [(t, 'bm_george') for t in section_texts(pc.get('text', ''), lines=pc.get('kind') == 'ode')]
 
 def old_clips(path, key):
     """The clips already published, so unchanged phrases aren't recorded again."""
@@ -121,6 +123,21 @@ def make_voice(pieces, tmp, reuse=None):
                 clips[nk(part)] = base64.b64encode(open(mp3, 'rb').read()).decode()
                 made += 1
                 print(f'  new voice clip {made}: {part[:50]}', flush=True)
+    # Odes: each verse is also sung to its tune (key "sung:<verse>"), reused when unchanged.
+    for pc in pieces:
+        if pc.get('kind') != 'ode' or not pc.get('tune'): continue
+        for verse in section_texts(pc['text'], lines=True):
+            key = 'sung:' + nk(verse)
+            if key in clips: continue
+            if key in reuse: clips[key] = reuse[key]; continue
+            from sing import sing_verse
+            k = k or model()
+            y, sr = sing_verse(k, verse.split('\n'), pc['tune'], pc.get('syllables', {}))
+            wav = os.path.join(tmp, 'sung.wav'); mp3 = wav[:-4] + '.mp3'
+            sf.write(wav, y, sr)
+            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', wav, '-ac', '1', '-b:a', '80k', mp3], check=True)
+            clips[key] = base64.b64encode(open(mp3, 'rb').read()).decode(); made += 1
+            print(f'  sung verse: {verse.splitlines()[0][:40]}', flush=True)
     print(f'  {len(clips)} clips ({made} newly recorded, {len(clips) - made} reused)')
     return clips
 
