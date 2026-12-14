@@ -1348,6 +1348,15 @@ render();
 dbgPanel();
 
 applyBrand();
+// Browsers can hold on to an old copy of this page. Check quietly for a newer one and reload once if there is.
+(async()=>{ try{
+  const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'}); if(!r.ok) return;
+  const t=await r.text(), m=t.match(/const SEALED = (\{.*?\});/), m2=t.match(/const SEALED2 = (null|\{.*?\});/);
+  const same=m && JSON.stringify(JSON.parse(m[1]))===JSON.stringify(SEALED);
+  const same2=!m2 || JSON.stringify(JSON.parse(m2[1]))===JSON.stringify(SEALED2);
+  if(m && (!same||!same2)){ if(sessionStorage.getItem('wt-reloaded')) return; sessionStorage.setItem('wt-reloaded','1'); location.reload(); }
+  else sessionStorage.removeItem('wt-reloaded');
+}catch(e){} })();
 // Hidden switch: tap the logo (or the title) to flip between light and dark.
 function flipTheme(){
   const root=document.documentElement, cur=root.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');
