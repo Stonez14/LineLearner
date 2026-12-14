@@ -63,6 +63,10 @@ def section_texts(text):
         out.append(re.sub(r'\s+', ' ', (m.group(2) if m else b)).strip())
     return out
 
+# Things the app says itself in "Recite after me" (must match the page's raAsk/raSay text).
+PROMPTS = [(t, 'bm_george') for t in ('Do you want to repeat that section?', 'Move on to the next section, or stop?',
+                                      'That’s the end of the passage.')]
+
 VOICES = ['bm_george', 'bm_lewis', 'bm_daniel', 'bm_fable']
 
 def spoken(pc):
@@ -79,20 +83,34 @@ def spoken(pc):
         return out
     return [(t, 'bm_george') for t in section_texts(pc.get('text', ''))]
 
-def make_voice(pieces, tmp):
+def old_clips(path, key):
+    """The clips already published, so unchanged phrases aren't recorded again."""
+    try:
+        raw = open(path, 'rb').read()
+        return json.loads(aes()(key).decrypt(raw[:12], raw[12:], None))
+    except Exception:
+        return {}
+
+def make_voice(pieces, tmp, reuse=None):
     import numpy as np, soundfile as sf
-    from kokoro_onnx import Kokoro
-    mdl = os.path.join(tmp, 'kokoro-v1.0.onnx'); vb = os.path.join(tmp, 'voices-v1.0.bin')
-    base = 'https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/'
-    for f, p in ((mdl, 'kokoro-v1.0.onnx'), (vb, 'voices-v1.0.bin')):
-        if not os.path.exists(f): subprocess.run(['curl', '-sfL', '-o', f, base + p], check=True)
-    k = Kokoro(mdl, vb)
-    clips = {}
-    for pc in pieces:
-        for sec, voice in spoken(pc):
+    reuse = reuse or {}
+    k = None
+    def model():
+        from kokoro_onnx import Kokoro
+        mdl = os.path.join(tmp, 'kokoro-v1.0.onnx'); vb = os.path.join(tmp, 'voices-v1.0.bin')
+        base = 'https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/'
+        for f, p in ((mdl, 'kokoro-v1.0.onnx'), (vb, 'voices-v1.0.bin')):
+            if not os.path.exists(f): subprocess.run(['curl', '-sfL', '-o', f, base + p], check=True)
+        return Kokoro(mdl, vb)
+    clips = {}; made = 0
+    for pc in pieces + [{'kind': 'prompts'}]:
+        for sec, voice in (PROMPTS if pc.get('kind') == 'prompts' else spoken(pc)):
             for part in PARTS.findall(sec):
                 part = part.strip()
                 if not part or nk(part) in clips: continue
+                if nk(part) in reuse:                     # already recorded: keep it
+                    clips[nk(part)] = reuse[nk(part)]; continue
+                k = k or model()
                 say = re.sub(r'_+', ' ', part).strip()   # a blank for a name is just skipped
                 audio, sr = k.create(say or part, voice=voice, speed=0.9, lang='en-gb')
                 idx = np.where(np.abs(audio) > 0.01)[0]
@@ -101,7 +119,9 @@ def make_voice(pieces, tmp):
                 sf.write(wav, audio, sr)
                 subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', wav, '-ac', '1', '-b:a', '64k', mp3], check=True)
                 clips[nk(part)] = base64.b64encode(open(mp3, 'rb').read()).decode()
-                print(f'  voice {len(clips)}: {part[:50]}', flush=True)
+                made += 1
+                print(f'  new voice clip {made}: {part[:50]}', flush=True)
+    print(f'  {len(clips)} clips ({made} newly recorded, {len(clips) - made} reused)')
     return clips
 
 def seal(pieces, pw, old):
@@ -132,11 +152,11 @@ def build(pw, src, pw2=None):
         work = cache if os.path.isdir(cache) else tmp
         sealed, key = seal(low, pw, old)
         s = re.sub(r"const SEALED = \{.*?\};", lambda m: 'const SEALED = %s;' % sealed, s, count=1)
-        write_voice(VOICE, key, make_voice(low, work))
+        write_voice(VOICE, key, make_voice(low, work, old_clips(VOICE, key)))
         if high:
             sealed2, key2 = seal(high, pw2, old2)
             s = re.sub(r"const SEALED2 = (null|\{.*?\});", lambda m: 'const SEALED2 = %s;' % sealed2, s, count=1)
-            write_voice(VOICE2, key2, make_voice(high, work))
+            write_voice(VOICE2, key2, make_voice(high, work, old_clips(VOICE2, key2)))
     open(INDEX, 'w').write(s)
     print(f'built {len(low)} + {len(high)} locked passage(s). Commit index.html, voice.bin' + (' and voice2.bin.' if high else '.'))
 
