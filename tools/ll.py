@@ -123,21 +123,6 @@ def make_voice(pieces, tmp, reuse=None):
                 clips[nk(part)] = base64.b64encode(open(mp3, 'rb').read()).decode()
                 made += 1
                 print(f'  new voice clip {made}: {part[:50]}', flush=True)
-    # Odes: each verse is also sung to its tune (key "sung:<verse>"), reused when unchanged.
-    for pc in pieces:
-        if pc.get('kind') != 'ode' or not pc.get('tune'): continue
-        for verse in section_texts(pc['text'], lines=True):
-            key = 'sung:' + nk(verse)
-            if key in clips: continue
-            if key in reuse: clips[key] = reuse[key]; continue
-            from sing import sing_verse
-            k = k or model()
-            y, sr = sing_verse(k, verse.split('\n'), pc['tune'], pc.get('syllables', {}))
-            wav = os.path.join(tmp, 'sung.wav'); mp3 = wav[:-4] + '.mp3'
-            sf.write(wav, y, sr)
-            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', wav, '-ac', '1', '-b:a', '80k', mp3], check=True)
-            clips[key] = base64.b64encode(open(mp3, 'rb').read()).decode(); made += 1
-            print(f'  sung verse: {verse.splitlines()[0][:40]}', flush=True)
     print(f'  {len(clips)} clips ({made} newly recorded, {len(clips) - made} reused)')
     return clips
 
