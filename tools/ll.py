@@ -51,7 +51,7 @@ def export(pw, out, pw2=None):
     json.dump(pieces, open(out, 'w'), indent=1, ensure_ascii=False)
     print(f'wrote {len(pieces)} passage(s) to {out}')
 
-PARTS = re.compile(r'[^,;:.!?]+[,;:.!?]*')   # must match partsOf() in index.html
+PARTS = re.compile(r'[^,;:.!?\n]+[,;:.!?]*')   # must match partsOf() in index.html
 def nk(t): return re.sub(r'\s+', ' ', t.strip().lower())
 
 def section_texts(text):
@@ -63,6 +63,22 @@ def section_texts(text):
         out.append(re.sub(r'\s+', ' ', (m.group(2) if m else b)).strip())
     return out
 
+VOICES = ['bm_george', 'bm_lewis', 'bm_daniel', 'bm_fable']
+
+def spoken(pc):
+    """(text, voice) for everything read aloud. Script passages (kind "script", roles {code: name})
+    give each part its own voice and skip stage directions; must match scriptLines() in index.html."""
+    if pc.get('kind') == 'script' and pc.get('roles'):
+        keys = sorted(pc['roles'], key=len, reverse=True)
+        rx = re.compile(r'^(' + '|'.join(map(re.escape, keys)) + r')\b([^:]*):\s*(.+)$')
+        order = list(pc['roles'])
+        out = []
+        for line in pc['text'].split('\n'):
+            m = rx.match(line.strip())
+            if m: out.append((m.group(3).strip(), VOICES[order.index(m.group(1)) % len(VOICES)]))
+        return out
+    return [(t, 'bm_george') for t in section_texts(pc.get('text', ''))]
+
 def make_voice(pieces, tmp):
     import numpy as np, soundfile as sf
     from kokoro_onnx import Kokoro
@@ -73,12 +89,12 @@ def make_voice(pieces, tmp):
     k = Kokoro(mdl, vb)
     clips = {}
     for pc in pieces:
-        for sec in section_texts(pc.get('text', '')):
+        for sec, voice in spoken(pc):
             for part in PARTS.findall(sec):
                 part = part.strip()
                 if not part or nk(part) in clips: continue
                 say = re.sub(r'_+', ' ', part).strip()   # a blank for a name is just skipped
-                audio, sr = k.create(say or part, voice='bm_george', speed=0.9, lang='en-gb')
+                audio, sr = k.create(say or part, voice=voice, speed=0.9, lang='en-gb')
                 idx = np.where(np.abs(audio) > 0.01)[0]
                 if len(idx): audio = audio[max(0, idx[0] - int(0.03 * sr)): idx[-1] + int(0.08 * sr)]
                 wav = os.path.join(tmp, f'{len(clips)}.wav'); mp3 = wav[:-4] + '.mp3'
