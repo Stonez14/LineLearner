@@ -65,7 +65,7 @@ def section_texts(text):
 
 # Things the app says itself in "Recite after me" (must match the page's raAsk/raSay text).
 PROMPTS = [(t, 'bm_george') for t in ('Do you want to repeat that section?', 'Move on to the next section, or stop?',
-                                      'That’s the end of the passage.')]
+                                      'That’s the end of the passage.', 'Do you want to go through it again?')]
 
 VOICES = ['bm_george', 'bm_lewis', 'bm_daniel', 'bm_fable']
 
